@@ -4,82 +4,82 @@ require_admin();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
-    $action = $_POST['action'] ?? '';
 
-    if ($action === 'delete') {
-        $id = (int) ($_POST['id'] ?? 0);
+    try {
+        $action = Validator::enum($_POST['action'] ?? '', ['delete'], 'Aksi Produk');
+        $id = Validator::positiveInt($_POST['id'] ?? 0, 'ID Produk');
 
-        // 1. CEK APAKAH PRODUK SEDANG DALAM PESANAN AKTIF
-        // Pastikan status ini sama persis dengan yang ada di database kamu
+        $product = QueryValidator::requireExists($pdo, 'products', $id, 'Produk');
+
+        // Check active orders referencing this product
         $checkStmt = $pdo->prepare("
-            SELECT COUNT(oi.id) 
+            SELECT COUNT(oi.id)
             FROM order_items oi
             JOIN orders o ON oi.order_id = o.id
-            WHERE oi.product_id = ? 
-            AND o.order_status NOT IN ('completed', 'canceled', 'rejected')
+            WHERE oi.product_id = ?
+              AND o.order_status NOT IN ('completed', 'cancelled')
         ");
         $checkStmt->execute([$id]);
-        $activeOrderCount = $checkStmt->fetchColumn();
-
-        // 2. TAMPILKAN NOTIFIKASI JIKA PRODUK LAGI ADA YANG PESAN
-        if ($activeOrderCount > 0) {
-            flash('error', 'Gagal dihapus: Produk tersebut lagi ada yang pesan dan transaksinya belum selesai.');
-            redirect('/admin/products');
-            exit; 
+        if ((int) $checkStmt->fetchColumn() > 0) {
+            throw new ValidationException('Gagal dihapus: Produk tersebut sedang ada dalam transaksi aktif yang belum selesai.');
         }
 
-        // Jika aman (tidak ada pesanan aktif), lanjutkan hapus paksa
-        try {
-            $stmt = $pdo->prepare('SELECT image FROM products WHERE id = ? LIMIT 1');
-            $stmt->execute([$id]);
-            $product = $stmt->fetch();
+        // Check if referenced by historical order_items
+        QueryValidator::requireNoDependents(
+            $pdo,
+            'order_items',
+            'product_id',
+            $id,
+            'Produk tidak dapat dihapus permanen karena memiliki riwayat transaksi. Nonaktifkan produk melalui menu Edit.'
+        );
 
-            if ($product) {
-                $galleryStmt = $pdo->prepare('SELECT image FROM product_images WHERE product_id = ?');
-                $galleryStmt->execute([$id]);
-                $galleryImages = $galleryStmt->fetchAll();
+        $galleryStmt = $pdo->prepare('SELECT image FROM product_images WHERE product_id = ?');
+        $galleryStmt->execute([$id]);
+        $galleryImages = $galleryStmt->fetchAll();
 
-                // Matikan pengecekan perlindungan Foreign Key sementara
-                $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
+        $pdo->beginTransaction();
+        $pdo->prepare('DELETE FROM product_images WHERE product_id = ?')->execute([$id]);
+        $pdo->prepare('DELETE FROM products WHERE id = ?')->execute([$id]);
+        $pdo->commit();
 
-                // Eksekusi hapus produk secara paksa
-                $pdo->prepare('DELETE FROM products WHERE id = ?')->execute([$id]);
-
-                // Nyalakan kembali perlindungan database
-                $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
-
-                // Hapus file gambar secara fisik
-                if (!empty($product['image'])) {
-                    delete_file_if_exists(UPLOAD_PRODUCT_DIR . $product['image']);
-                }
-
-                foreach ($galleryImages as $img) {
-                    delete_file_if_exists(UPLOAD_PRODUCT_DIR . $img['image']);
-                }
-
-                admin_log('Delete product', ['product_id' => $id]);
-                flash('success', 'Produk berhasil dihapus permanen.');
+        if (!empty($product['image']) && !str_starts_with($product['image'], 'http')) {
+            delete_file_if_exists(UPLOAD_PRODUCT_DIR . $product['image']);
+        }
+        foreach ($galleryImages as $img) {
+            if (!empty($img['image']) && !str_starts_with($img['image'], 'http')) {
+                delete_file_if_exists(UPLOAD_PRODUCT_DIR . $img['image']);
             }
-        } catch (PDOException $e) {
-            // Pastikan pelindung database tetap dinyalakan jika terjadi error lain
-            $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
-            flash('error', 'Terjadi kesalahan sistem saat menghapus: ' . $e->getMessage());
         }
 
-        redirect('/admin/products');
-        exit;
+        admin_log('Delete product', ['product_id' => $id]);
+        flash('success', 'Produk berhasil dihapus permanen.');
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        flash('error', $e instanceof ValidationException ? $e->getMessage() : 'Terjadi kesalahan saat menghapus produk.');
     }
+
+    redirect('/admin/products');
 }
 
-$q = trim($_GET['q'] ?? '');
-$page = max(1, (int)($_GET['page'] ?? 1));
-$limit = 10;
-$offset = ($page - 1) * $limit;
+try {
+    $q = Validator::optionalString($_GET['q'] ?? '', 'Pencarian', 100);
+    $pg = QueryValidator::boundedPagination($_GET['page'] ?? 1, 10, 50);
+} catch (ValidationException $e) {
+    $q = '';
+    $pg = QueryValidator::boundedPagination(1, 10, 50);
+    flash('error', $e->getMessage());
+}
+
+$page = $pg['page'];
+$limit = $pg['limit'];
+$offset = $pg['offset'];
 
 $countStmt = $pdo->prepare('SELECT COUNT(*) total FROM products WHERE name LIKE ?');
 $countStmt->execute(["%$q%"]);
-$total = (int)$countStmt->fetch()['total'];
-$totalPages = max(1, (int)ceil($total / $limit));
+$total = (int) $countStmt->fetch()['total'];
+$totalPages = max(1, (int) ceil($total / $limit));
 
 $stmt = $pdo->prepare("
     SELECT p.*, b.name AS brand_name, c.name AS category_name
@@ -88,9 +88,12 @@ $stmt = $pdo->prepare("
     LEFT JOIN categories c ON c.id = p.category_id
     WHERE p.name LIKE ?
     ORDER BY p.id DESC
-    LIMIT $limit OFFSET $offset
+    LIMIT ? OFFSET ?
 ");
-$stmt->execute(["%$q%"]);
+$stmt->bindValue(1, "%$q%");
+$stmt->bindValue(2, $limit, PDO::PARAM_INT);
+$stmt->bindValue(3, $offset, PDO::PARAM_INT);
+$stmt->execute();
 $products = $stmt->fetchAll();
 
 require BASE_PATH . '/views/layouts/admin_header.php';
@@ -98,12 +101,13 @@ require BASE_PATH . '/views/layouts/admin_header.php';
 <h1>Products</h1>
 <div class="toolbar">
     <form method="get">
-        <input type="text" name="q" value="<?= e($q) ?>" placeholder="Cari produk...">
+        <input type="text" name="q" value="<?= e($q) ?>" maxlength="100" placeholder="Cari produk...">
         <button class="btn">Cari</button>
     </form>
     <a class="btn" href="<?= BASE_URL ?>/admin/products/create">Tambah Produk</a>
 </div>
 
+<div class="table-responsive">
 <table class="table admin-table">
     <thead>
         <tr>
@@ -121,12 +125,12 @@ require BASE_PATH . '/views/layouts/admin_header.php';
     <tbody>
         <?php foreach ($products as $product): ?>
             <tr>
-                <td><?= $product['id'] ?></td>
+                <td><?= (int) $product['id'] ?></td>
                 <td><?= e($product['name']) ?></td>
-                <td><?= e($product['brand_name']) ?></td>
-                <td><?= e($product['category_name']?? 'Tanpa Kategori') ?></td>
+                <td><?= e($product['brand_name'] ?? '-') ?></td>
+                <td><?= e($product['category_name'] ?? 'Tanpa Kategori') ?></td>
                 <td><?= rupiah($product['price']) ?></td>
-                <td><?= $product['stock'] ?></td>
+                <td><?= (int) $product['stock'] ?></td>
                 <td>
                     <?php if (!empty($product['expired_date'])): ?>
                         <?php if (strtotime($product['expired_date']) < strtotime(date('Y-m-d'))): ?>
@@ -144,14 +148,14 @@ require BASE_PATH . '/views/layouts/admin_header.php';
                 </td>
                 <td><?= $product['is_active'] ? '<span class="badge badge-green">Aktif</span>' : '<span class="badge badge-red">Nonaktif</span>' ?></td>
                 <td>
-                    <a href="<?= BASE_URL ?>/admin/products/edit?id=<?= $product['id'] ?>">Edit</a> |
-                    <a href="<?= BASE_URL ?>/admin/products/stock?id=<?= $product['id'] ?>">Stok</a> |
-                    <a href="<?= BASE_URL ?>/admin/products/gallery?id=<?= $product['id'] ?>">Gallery</a>
-                    
+                    <a href="<?= BASE_URL ?>/admin/products/edit?id=<?= (int) $product['id'] ?>">Edit</a> |
+                    <a href="<?= BASE_URL ?>/admin/products/stock?id=<?= (int) $product['id'] ?>">Stok</a> |
+                    <a href="<?= BASE_URL ?>/admin/products/gallery?id=<?= (int) $product['id'] ?>">Gallery</a>
+
                     <form method="post" class="inline-form" style="display:inline-flex" onsubmit="return confirm('Yakin ingin menghapus produk ini secara permanen?');">
                         <?= csrf_input() ?>
                         <input type="hidden" name="action" value="delete">
-                        <input type="hidden" name="id" value="<?= $product['id'] ?>">
+                        <input type="hidden" name="id" value="<?= (int) $product['id'] ?>">
                         <button type="submit" class="btn btn-danger btn-sm">Hapus</button>
                     </form>
                 </td>
@@ -159,6 +163,7 @@ require BASE_PATH . '/views/layouts/admin_header.php';
         <?php endforeach; ?>
     </tbody>
 </table>
+</div>
 
 <div class="pagination">
     <?php for ($i = 1; $i <= $totalPages; $i++): ?>

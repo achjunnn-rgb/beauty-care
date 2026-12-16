@@ -8,26 +8,40 @@ $paymentController = new PaymentController();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
-    $paymentId = (int)($_POST['payment_id'] ?? 0);
-    $action = $_POST['action'] ?? '';
-    $notes = trim($_POST['admin_notes'] ?? '');
 
-    if ($paymentId > 0) {
+    try {
+        $paymentId = Validator::positiveInt($_POST['payment_id'] ?? 0, 'ID Pembayaran');
+        $action = Validator::enum($_POST['action'] ?? '', ['verify', 'reject'], 'Aksi Verifikasi');
+        $notes = Validator::optionalString($_POST['admin_notes'] ?? '', 'Catatan Admin', 500);
+
         if ($action === 'verify') {
             $paymentController->verify($pdo, $paymentId, (int) current_user_id(), $notes);
             admin_log('Verifikasi pembayaran', ['payment_id' => $paymentId, 'action' => 'verify']);
-        }
-        if ($action === 'reject') {
+            flash('success', 'Pembayaran berhasil diverifikasi.');
+        } else {
             $paymentController->reject($pdo, $paymentId, (int) current_user_id(), $notes);
             admin_log('Tolak pembayaran', ['payment_id' => $paymentId, 'action' => 'reject']);
+            flash('success', 'Pembayaran ditolak.');
         }
+    } catch (Throwable $e) {
+        flash('error', $e instanceof ValidationException ? $e->getMessage() : 'Gagal memperbarui status pembayaran.');
     }
 
-    flash('success', 'Status pembayaran diperbarui.');
     redirect('/admin/payments');
 }
 
-$list = $pdo->query("\n    SELECT pc.*,\n           o.order_code,\n           o.total,\n           u.name AS user_name,\n           admin.name AS verified_by_name\n    FROM payment_confirmations pc\n    JOIN orders o ON o.id = pc.order_id\n    JOIN users u ON u.id = o.user_id\n    LEFT JOIN users admin ON admin.id = pc.verified_by\n    ORDER BY pc.id DESC\n")->fetchAll();
+$list = $pdo->query("
+    SELECT pc.*,
+           o.order_code,
+           o.total,
+           u.name AS user_name,
+           admin.name AS verified_by_name
+    FROM payment_confirmations pc
+    JOIN orders o ON o.id = pc.order_id
+    JOIN users u ON u.id = o.user_id
+    LEFT JOIN users admin ON admin.id = pc.verified_by
+    ORDER BY pc.id DESC
+")->fetchAll();
 require BASE_PATH . '/views/layouts/admin_header.php';
 ?>
 <h1>Payment Verification</h1>
@@ -35,8 +49,9 @@ require BASE_PATH . '/views/layouts/admin_header.php';
 <?php foreach ($list as $row): ?>
     <div class="card">
         <p><strong><?= e($row['order_code']) ?></strong> - <?= e($row['user_name']) ?></p>
-        <p>Jumlah: <?= rupiah($row['transfer_amount']) ?></p>
-        <p>Status: <?= e($row['verification_status']) ?></p>
+        <p>Pengirim: <?= e($row['sender_name']) ?> (<?= e($row['bank_name']) ?>)</p>
+        <p>Jumlah: <?= rupiah($row['transfer_amount']) ?> / Tagihan: <?= rupiah($row['total']) ?></p>
+        <p>Status: <?= order_status_badge($row['verification_status']) ?></p>
         <?php if (!empty($row['admin_notes'])): ?>
             <p><strong>Catatan:</strong> <?= nl2br(e($row['admin_notes'])) ?></p>
         <?php endif; ?>
@@ -46,19 +61,13 @@ require BASE_PATH . '/views/layouts/admin_header.php';
         <?php if (!empty($row['verified_at'])): ?>
             <p><strong>Waktu verifikasi:</strong> <?= e($row['verified_at']) ?></p>
         <?php endif; ?>
-        <?php if ($row['proof_image']): ?>
-            <?php
-    $proofSrc = str_starts_with($row['proof_image'], 'http')
-        ? $row['proof_image']
-        : BASE_URL . '/uploads/payments/' . $row['proof_image'];
-?>
-
-<img class="proof-thumb" src="<?= e($proofSrc) ?>" alt="proof">
+        <?php if (!empty($row['proof_image'])): ?>
+            <img class="proof-thumb" src="<?= e(payment_proof_url($row['proof_image'])) ?>" alt="proof">
         <?php endif; ?>
         <form method="post" class="form-grid compact">
             <?= csrf_input() ?>
-            <input type="hidden" name="payment_id" value="<?= $row['id'] ?>">
-            <textarea name="admin_notes" placeholder="Catatan admin"><?= e($row['admin_notes'] ?? '') ?></textarea>
+            <input type="hidden" name="payment_id" value="<?= (int) $row['id'] ?>">
+            <textarea name="admin_notes" maxlength="500" placeholder="Catatan admin"><?= e($row['admin_notes'] ?? '') ?></textarea>
             <div class="inline-form">
                 <button class="btn" name="action" value="verify">Verify</button>
                 <button class="btn btn-danger" name="action" value="reject">Reject</button>

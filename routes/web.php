@@ -13,6 +13,7 @@ $routes = [
     '/reset-password' => ['view' => 'auth/reset_password'],
     '/logout' => ['action' => 'logout'],
     '/contact' => ['view' => 'help/contact'],
+    '/regions/verify' => ['action' => 'region_verify'],
 
     '/user/dashboard' => ['view' => 'user/dashboard'],
     '/user/addresses' => ['view' => 'user/addresses'],
@@ -22,7 +23,10 @@ $routes = [
     '/user/invoice' => ['view' => 'user/invoice'],
     '/user/invoice-pdf' => ['view' => 'user/invoice_pdf'],
     '/order/confirm' => ['action' => 'order_confirm'],
+    '/order/cancel' => ['action' => 'order_cancel'],
 
+    '/admin' => ['action' => 'admin_entry'],
+    '/admin/login' => ['view' => 'admin/login'],
     '/admin/dashboard' => ['view' => 'admin/dashboard'],
     '/admin/products' => ['view' => 'admin/products/index'],
     '/admin/products/create' => ['view' => 'admin/products/create'],
@@ -35,6 +39,8 @@ $routes = [
     '/admin/order-detail' => ['view' => 'admin/order_detail'],
     '/admin/payments' => ['view' => 'admin/payments'],
     '/admin/shipping' => ['view' => 'admin/shipping'],
+    '/admin/regions' => ['view' => 'admin/regions'],
+    '/admin/addresses' => ['view' => 'admin/addresses'],
     '/admin/reports' => ['view' => 'admin/reports'],
     '/admin/reports-export' => ['view' => 'admin/reports_export'],
     '/admin/logs' => ['view' => 'admin/logs'],

@@ -8,38 +8,35 @@ $title = 'Lupa Password';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
 
-    $email = trim($_POST['email'] ?? '');
+    try {
+        $email = Validator::email($_POST['email'] ?? '', 'Email');
+        $auth = new AuthController($pdo);
+        $token = $auth->createPasswordResetToken($email);
 
-    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-        flash('error', 'Format email tidak valid.');
-        redirect('/forgot-password');
-    }
+        if ($token !== null) {
+            $resetLink = BASE_URL . '/reset-password?token=' . urlencode($token);
 
-    $auth = new AuthController($pdo);
-    $token = $auth->createPasswordResetToken($email);
+            $subject = 'Reset Password Beauty Care';
+            $message = "Halo,\n\n"
+                . "Kami menerima permintaan reset password untuk akun kamu.\n\n"
+                . "Klik link berikut untuk membuat password baru:\n"
+                . $resetLink . "\n\n"
+                . "Link ini hanya berlaku 30 menit.\n\n"
+                . "Jika kamu tidak meminta reset password, abaikan email ini.";
 
-    if ($token !== null) {
-        $resetLink = BASE_URL . '/reset-password?token=' . urlencode($token);
+            $headers = 'From: ' . env('MAIL_FROM', 'no-reply@localhost') . "\r\n";
+            @mail($email, $subject, $message, $headers);
 
-        $subject = 'Reset Password Beauty Care';
-        $message = "Halo,\n\n"
-            . "Kami menerima permintaan reset password untuk akun kamu.\n\n"
-            . "Klik link berikut untuk membuat password baru:\n"
-            . $resetLink . "\n\n"
-            . "Link ini hanya berlaku 30 menit.\n\n"
-            . "Jika kamu tidak meminta reset password, abaikan email ini.";
-
-        $headers = 'From: ' . env('MAIL_FROM', 'no-reply@localhost') . "\r\n";
-
-        @mail($email, $subject, $message, $headers);
-
-        // Untuk testing di localhost
-        if (env('APP_ENV', 'production') === 'local') {
-            flash('reset_link', $resetLink);
+            if (env('APP_ENV', 'production') === 'local') {
+                flash('reset_link', $resetLink);
+            }
         }
+
+        flash('success', 'Jika email terdaftar sebagai pelanggan, link reset password sudah dibuat.');
+    } catch (ValidationException $e) {
+        flash('error', $e->getMessage());
     }
 
-    flash('success', 'Jika email terdaftar, link reset password sudah dibuat.');
     redirect('/forgot-password');
 }
 
@@ -71,6 +68,7 @@ require BASE_PATH . '/views/layouts/header.php';
 
 .forgot-left{
   position:relative;
+  min-width:0;
   padding:58px 54px;
   background:
     radial-gradient(circle at top left, rgba(236,20,140,.20), transparent 34%),
@@ -178,6 +176,7 @@ require BASE_PATH . '/views/layouts/header.php';
 .forgot-right{
   display:flex;
   align-items:center;
+  min-width:0;
   padding:58px 54px;
   background:#fff;
 }
@@ -288,15 +287,21 @@ require BASE_PATH . '/views/layouts/header.php';
 
 @media(max-width:560px){
   .forgot-page{
-    padding:20px 0 46px;
+    padding:12px 0 36px;
   }
 
   .forgot-wrap{
-    border-radius:24px;
+    border-radius:22px;
+  }
+
+  .forgot-left,
+  .forgot-right{
+    padding:26px 18px;
   }
 
   .forgot-left h1{
-    font-size:2.8rem;
+    font-size:clamp(2rem,8.5vw,2.7rem);
+    overflow-wrap:break-word;
   }
 
   .forgot-step{

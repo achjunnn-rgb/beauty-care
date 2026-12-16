@@ -2,7 +2,7 @@
 require_once BASE_PATH . '/app/helpers/functions.php';
 require_admin();
 
-$currentUrl = $_GET['url'] ?? '/';
+$currentUrl = current_route();
 function isActive($path) {
     global $currentUrl;
     if ($path === '/admin/dashboard') {
@@ -17,16 +17,16 @@ function isActive($path) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= e($title ?? 'Admin Panel') ?></title>
-    <!-- Google Fonts -->
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet">
-    <!-- FontAwesome Icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
-    <link rel="stylesheet" href="<?= BASE_URL ?>/assets/css/admin.css">
+    <link rel="stylesheet" href="<?= BASE_URL ?>/assets/css/admin.css?v=2.1">
+    <link rel="stylesheet" href="<?= BASE_URL ?>/assets/css/navbar.css?v=1.1">
 </head>
 <body>
+<?php require BASE_PATH . '/views/layouts/navbar.php'; ?>
 <div class="admin-layout">
     <aside class="admin-sidebar">
-        <h2>Beauty Care</h2>
+        <h2>Admin Panel</h2>
         <a href="<?= BASE_URL ?>/admin/dashboard" class="<?= isActive('/admin/dashboard') ?>">
             <i class="fa-solid fa-chart-pie"></i>
             <span>Dashboard</span>
@@ -55,6 +55,14 @@ function isActive($path) {
             <i class="fa-solid fa-truck"></i>
             <span>Shipping</span>
         </a>
+        <a href="<?= BASE_URL ?>/admin/regions" class="<?= isActive('/admin/regions') ?>">
+            <i class="fa-solid fa-map-location-dot"></i>
+            <span>Regions & Kode Pos</span>
+        </a>
+        <a href="<?= BASE_URL ?>/admin/addresses" class="<?= isActive('/admin/addresses') ?>">
+            <i class="fa-solid fa-location-dot"></i>
+            <span>Verifikasi Alamat</span>
+        </a>
         <a href="<?= BASE_URL ?>/admin/reports" class="<?= isActive('/admin/reports') ?> <?= isActive('/admin/reports-export') ?>">
             <i class="fa-solid fa-chart-line"></i>
             <span>Reports</span>
@@ -63,9 +71,11 @@ function isActive($path) {
             <i class="fa-solid fa-history"></i>
             <span>Logs</span>
         </a>
-        <a href="<?= BASE_URL ?>/logout" class="logout-link">
-            <i class="fa-solid fa-sign-out-alt"></i>
-            <span>Logout</span>
-        </a>
     </aside>
     <section class="admin-content">
+        <?php if ($msg = flash('success')): ?>
+            <div class="alert success"><?= e($msg) ?></div>
+        <?php endif; ?>
+        <?php if ($msg = flash('error')): ?>
+            <div class="alert error"><?= e($msg) ?></div>
+        <?php endif; ?>

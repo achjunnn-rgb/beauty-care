@@ -10,34 +10,28 @@ $token = trim($_GET['token'] ?? ($_POST['token'] ?? ''));
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
 
-    $token = trim($_POST['token'] ?? '');
-    $password = $_POST['password'] ?? '';
-    $confirm = $_POST['password_confirmation'] ?? '';
+    try {
+        $token = Validator::token($_POST['token'] ?? '', 'Token reset password');
+        $password = Validator::password($_POST['password'] ?? '', 8);
+        $confirm = (string) ($_POST['password_confirmation'] ?? '');
 
-    if ($token === '') {
-        flash('error', 'Token reset password tidak valid.');
-        redirect('/forgot-password');
+        if ($password !== $confirm) {
+            throw new ValidationException('Konfirmasi password tidak sama.');
+        }
+
+        $auth = new AuthController($pdo);
+        if (!$auth->resetPassword($token, $password)) {
+            flash('error', 'Link reset password tidak valid atau sudah kedaluwarsa.');
+            redirect('/forgot-password');
+        }
+
+        flash('success', 'Password berhasil diubah. Silakan login dengan password baru.');
+        redirect('/login');
+    } catch (ValidationException $e) {
+        flash('error', $e->getMessage());
+        $safeToken = trim((string) ($_POST['token'] ?? ''));
+        redirect($safeToken !== '' ? '/reset-password?token=' . urlencode($safeToken) : '/forgot-password');
     }
-
-    if (strlen($password) < 8) {
-        flash('error', 'Password minimal 8 karakter.');
-        redirect('/reset-password?token=' . urlencode($token));
-    }
-
-    if ($password !== $confirm) {
-        flash('error', 'Konfirmasi password tidak sama.');
-        redirect('/reset-password?token=' . urlencode($token));
-    }
-
-    $auth = new AuthController($pdo);
-
-    if (!$auth->resetPassword($token, $password)) {
-        flash('error', 'Link reset password tidak valid atau sudah kedaluwarsa.');
-        redirect('/forgot-password');
-    }
-
-    flash('success', 'Password berhasil diubah. Silakan login dengan password baru.');
-    redirect('/login');
 }
 
 require BASE_PATH . '/views/layouts/header.php';
@@ -65,6 +59,7 @@ require BASE_PATH . '/views/layouts/header.php';
 
 .reset-left{
   position:relative;
+  min-width:0;
   padding:58px 54px;
   background:
     radial-gradient(circle at top left, rgba(236,20,140,.20), transparent 34%),
@@ -160,6 +155,7 @@ require BASE_PATH . '/views/layouts/header.php';
 .reset-right{
   display:flex;
   align-items:center;
+  min-width:0;
   padding:58px 54px;
   background:#fff;
 }
@@ -312,15 +308,21 @@ require BASE_PATH . '/views/layouts/header.php';
 
 @media(max-width:560px){
   .reset-page{
-    padding:20px 0 46px;
+    padding:12px 0 36px;
   }
 
   .reset-wrap{
-    border-radius:24px;
+    border-radius:22px;
+  }
+
+  .reset-left,
+  .reset-right{
+    padding:26px 18px;
   }
 
   .reset-left h1{
-    font-size:2.8rem;
+    font-size:clamp(2rem,8.5vw,2.7rem);
+    overflow-wrap:break-word;
   }
 }
 </style>
@@ -438,27 +440,5 @@ require BASE_PATH . '/views/layouts/header.php';
 
   </div>
 </section>
-
-<script>
-document.querySelectorAll('.password-toggle').forEach(function(button){
-  button.addEventListener('click', function(){
-    var targetId = this.getAttribute('data-target');
-    var input = document.getElementById(targetId);
-    var icon = this.querySelector('i');
-
-    if (!input) return;
-
-    if (input.type === 'password') {
-      input.type = 'text';
-      icon.classList.remove('fa-eye');
-      icon.classList.add('fa-eye-slash');
-    } else {
-      input.type = 'password';
-      icon.classList.remove('fa-eye-slash');
-      icon.classList.add('fa-eye');
-    }
-  });
-});
-</script>
 
 <?php require BASE_PATH . '/views/layouts/footer.php'; ?>

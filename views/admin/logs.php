@@ -14,6 +14,7 @@ require BASE_PATH . '/views/layouts/admin_header.php';
 ?>
 <h1>Admin Logs</h1>
 <div class="card">
+    <div class="table-responsive">
     <table class="table">
         <thead>
             <tr>
@@ -29,7 +30,7 @@ require BASE_PATH . '/views/layouts/admin_header.php';
                     <tr>
                         <td><?= e($log['admin_name']) ?></td>
                         <td><?= e($log['activity']) ?></td>
-                        <td><small><?= e($log['context']) ?></small></td>
+                        <td style="max-width:340px;word-break:break-word;"><small><?= e($log['context']) ?></small></td>
                         <td><?= e($log['created_at']) ?></td>
                     </tr>
                 <?php endforeach; ?>
@@ -40,5 +41,6 @@ require BASE_PATH . '/views/layouts/admin_header.php';
             <?php endif; ?>
         </tbody>
     </table>
+    </div>
 </div>
 <?php require BASE_PATH . '/views/layouts/admin_footer.php'; ?>

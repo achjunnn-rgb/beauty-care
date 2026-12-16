@@ -2,11 +2,23 @@
 $title = 'Orders';
 require_admin();
 
-$status = trim($_GET['status'] ?? '');
-$payment = trim($_GET['payment'] ?? '');
-$page = max(1, (int)($_GET['page'] ?? 1));
-$limit = 10;
-$offset = ($page - 1) * $limit;
+$allowedOrderStatus = ['', 'new', 'processed', 'shipped', 'in_transit', 'completed', 'cancelled'];
+$allowedPaymentStatus = ['', 'pending', 'waiting_verification', 'paid', 'rejected'];
+
+try {
+    $status = Validator::enum($_GET['status'] ?? '', $allowedOrderStatus, 'Status Order');
+    $payment = Validator::enum($_GET['payment'] ?? '', $allowedPaymentStatus, 'Status Pembayaran');
+    $pg = QueryValidator::boundedPagination($_GET['page'] ?? 1, 10, 50);
+} catch (ValidationException $e) {
+    $status = '';
+    $payment = '';
+    $pg = QueryValidator::boundedPagination(1, 10, 50);
+    flash('error', $e->getMessage());
+}
+
+$page = $pg['page'];
+$limit = $pg['limit'];
+$offset = $pg['offset'];
 
 $where = ' WHERE 1=1 ';
 $params = [];
@@ -32,9 +44,15 @@ $stmt = $pdo->prepare("
     JOIN users u ON u.id = o.user_id
     $where
     ORDER BY o.id DESC
-    LIMIT $limit OFFSET $offset
+    LIMIT ? OFFSET ?
 ");
-$stmt->execute($params);
+$idx = 1;
+foreach ($params as $val) {
+    $stmt->bindValue($idx++, $val);
+}
+$stmt->bindValue($idx++, $limit, PDO::PARAM_INT);
+$stmt->bindValue($idx, $offset, PDO::PARAM_INT);
+$stmt->execute();
 $orders = $stmt->fetchAll();
 
 require BASE_PATH . '/views/layouts/admin_header.php';
@@ -45,16 +63,16 @@ require BASE_PATH . '/views/layouts/admin_header.php';
 <form method="get" class="toolbar">
     <select name="status">
         <option value="">Semua Status Order</option>
-        <?php foreach (['new','processed','shipped','completed','cancelled'] as $s): ?>
+        <?php foreach (['new', 'processed', 'shipped', 'in_transit', 'completed', 'cancelled'] as $s): ?>
             <option value="<?= $s ?>" <?= $status === $s ? 'selected' : '' ?>>
-                <?= ucfirst($s) ?>
+                <?= ucfirst(str_replace('_', ' ', $s)) ?>
             </option>
         <?php endforeach; ?>
     </select>
 
     <select name="payment">
         <option value="">Semua Status Pembayaran</option>
-        <?php foreach (['pending','waiting_verification','paid','rejected'] as $p): ?>
+        <?php foreach (['pending', 'waiting_verification', 'paid', 'rejected'] as $p): ?>
             <option value="<?= $p ?>" <?= $payment === $p ? 'selected' : '' ?>>
                 <?= ucfirst(str_replace('_', ' ', $p)) ?>
             </option>
@@ -64,6 +82,7 @@ require BASE_PATH . '/views/layouts/admin_header.php';
     <button class="btn">Filter</button>
 </form>
 
+<div class="table-responsive">
 <table class="table admin-table">
     <thead>
         <tr>
@@ -98,19 +117,18 @@ require BASE_PATH . '/views/layouts/admin_header.php';
                 <td><?= order_status_badge($order['order_status']) ?></td>
                 <td><?= order_status_badge($order['payment_status']) ?></td>
                 <td>
-                    <a href="<?= BASE_URL ?>/admin/order-detail?id=<?= $order['id'] ?>">
-                        Detail
-                    </a>
+                    <a href="<?= BASE_URL ?>/admin/order-detail?id=<?= (int) $order['id'] ?>">Detail</a>
                 </td>
             </tr>
         <?php endforeach; ?>
     </tbody>
 </table>
+</div>
 
 <div class="pagination">
     <?php for ($i = 1; $i <= $totalPages; $i++): ?>
-        <a 
-            class="page-link <?= $i === $page ? 'active' : '' ?>" 
+        <a
+            class="page-link <?= $i === $page ? 'active' : '' ?>"
             href="<?= BASE_URL ?>/admin/orders?status=<?= urlencode($status) ?>&payment=<?= urlencode($payment) ?>&page=<?= $i ?>"
         >
             <?= $i ?>

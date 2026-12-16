@@ -1,53 +1,89 @@
 <?php
-$title = 'Edit Alamat';
+use App\Models\Address;
+use App\Models\Region;
+
+$title = 'Edit & Verifikasi Alamat';
 require_login();
 
-$id = (int) ($_GET['id'] ?? 0);
+$userId = current_user_id();
+$addressModel = new Address($pdo);
+$regionModel = new Region($pdo);
 
-$stmt = $pdo->prepare('SELECT * FROM addresses WHERE id = ? AND user_id = ? LIMIT 1');
-$stmt->execute([$id, current_user_id()]);
-$address = $stmt->fetch();
-
-if (!$address) {
-    die('Alamat tidak ditemukan.');
+try {
+    $id = Validator::positiveInt($_GET['id'] ?? 0, 'ID Alamat');
+    $address = $addressModel->findForUser($id, $userId);
+    if (!$address) {
+        throw new ValidationException('Alamat tidak ditemukan.');
+    }
+} catch (Throwable $e) {
+    flash('error', $e instanceof ValidationException ? $e->getMessage() : 'Alamat tidak valid.');
+    redirect('/user/addresses');
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
+    flash_old($_POST);
 
-    $recipient = trim($_POST['recipient_name'] ?? '');
-    $phone = trim($_POST['phone'] ?? '');
-    $addressLine = trim($_POST['address_line'] ?? '');
-    $city = trim($_POST['city'] ?? '');
-    $province = trim($_POST['province'] ?? '');
-    $postal = trim($_POST['postal_code'] ?? '');
-    $notes = trim($_POST['notes'] ?? '');
-    $default = isset($_POST['is_default']) ? 1 : 0;
+    try {
+        $verified = QueryValidator::verifyAddressPayload($pdo, $_POST, true);
 
-    if ($default) {
-        $pdo->prepare('UPDATE addresses SET is_default = 0 WHERE user_id = ?')->execute([current_user_id()]);
+        $addressModel->updateForUser($id, $userId, [
+            'label' => $verified['label'],
+            'recipient_name' => $verified['recipient_name'],
+            'phone' => $verified['phone'],
+            'district_id' => $verified['district_id'],
+            'address_line' => $verified['address_line'],
+            'landmark' => $verified['landmark'],
+            'notes' => $verified['notes'],
+            'is_default' => $verified['is_default'],
+            'verification_status' => 'verified',
+            'is_verified' => 1,
+            'verification_note' => 'Diperbarui & terverifikasi (Kode Pos ' . $verified['region']['postal_code'] . ')',
+            'verified_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        consume_old();
+        flash('success', 'Alamat berhasil diperbarui dan terverifikasi.');
+        redirect('/user/addresses');
+    } catch (Throwable $e) {
+        flash('error', $e instanceof ValidationException ? $e->getMessage() : 'Gagal memperbarui alamat.');
+        redirect('/user/address-edit?id=' . $id);
     }
-
-    $update = $pdo->prepare('UPDATE addresses SET recipient_name=?, phone=?, address_line=?, city=?, province=?, postal_code=?, notes=?, is_default=? WHERE id=? AND user_id=?');
-    $update->execute([$recipient, $phone, $addressLine, $city, $province, $postal, $notes, $default, $id, current_user_id()]);
-
-    flash('success', 'Alamat berhasil diperbarui.');
-    redirect('/user/addresses');
 }
+
+$regionTree = $regionModel->frontendTree();
+
+$addrValues = [
+    'label' => old('label', $address['label']),
+    'recipient_name' => old('recipient_name', $address['recipient_name']),
+    'phone' => old('phone', $address['phone']),
+    'province_id' => old('province_id', $address['province_id']),
+    'city_id' => old('city_id', $address['city_id']),
+    'district_id' => old('district_id', $address['district_id']),
+    'postal_code' => old('postal_code', $address['postal_code']),
+    'address_line' => old('address_line', $address['address_line']),
+    'landmark' => old('landmark', $address['landmark'] ?? ''),
+    'notes' => old('notes', $address['notes'] ?? ''),
+    'is_default' => old('is_default', $address['is_default']),
+];
 
 require BASE_PATH . '/views/layouts/header.php';
 ?>
-<h1>Edit Alamat</h1>
+<?php require BASE_PATH . '/views/partials/user_subnav.php'; ?>
+<h1>Edit & Verifikasi Alamat</h1>
 <form method="post" class="card form-grid">
     <?= csrf_input() ?>
-    <label>Nama Penerima<input type="text" name="recipient_name" value="<?= e($address['recipient_name']) ?>" required></label>
-    <label>No HP<input type="text" name="phone" value="<?= e($address['phone']) ?>" required></label>
-    <label>Alamat<textarea name="address_line" required><?= e($address['address_line']) ?></textarea></label>
-    <label>Kota<input type="text" name="city" value="<?= e($address['city']) ?>" required></label>
-    <label>Provinsi<input type="text" name="province" value="<?= e($address['province']) ?>" required></label>
-    <label>Kode Pos<input type="text" name="postal_code" value="<?= e($address['postal_code']) ?>" required></label>
-    <label>Catatan<textarea name="notes"><?= e($address['notes']) ?></textarea></label>
-    <label><input type="checkbox" name="is_default" <?= $address['is_default'] ? 'checked' : '' ?>> Jadikan default</label>
-    <button class="btn">Update Alamat</button>
+
+    <?php
+    $formIdPrefix = 'edit_addr';
+    $showRecipientFields = true;
+    $showDefaultToggle = true;
+    require BASE_PATH . '/views/partials/address_region_fields.php';
+    ?>
+
+    <div class="inline-form">
+        <button class="btn" type="submit">Update & Verifikasi Alamat</button>
+        <a class="btn btn-outline" href="<?= BASE_URL ?>/user/addresses">Batal</a>
+    </div>
 </form>
 <?php require BASE_PATH . '/views/layouts/footer.php'; ?>

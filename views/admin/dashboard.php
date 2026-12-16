@@ -30,6 +30,7 @@ require BASE_PATH . '/views/layouts/admin_header.php';
 
 <div class="card">
     <h3>Order Terbaru</h3>
+    <div class="table-responsive">
     <table class="table">
         <thead>
             <tr>
@@ -52,6 +53,7 @@ require BASE_PATH . '/views/layouts/admin_header.php';
             <?php endforeach; ?>
         </tbody>
     </table>
+    </div>
 </div>
 
 <?php require BASE_PATH . '/views/layouts/admin_footer.php'; ?>

@@ -138,22 +138,19 @@ require BASE_PATH . '/views/layouts/header.php';
     <div class="products-grid">
         <?php foreach ($products as $product): ?>
             <article class="card product-card">
-                <?php if ($product['image']): ?>
-                    <img
-                        class="product-thumb"
-                        src="<?= BASE_URL ?>/uploads/products/<?= e($product['image']) ?>"
-                        alt="<?= e($product['name']) ?>"
-                    >
-                <?php else: ?>
-                    <img
-                        class="product-thumb"
-                        src="<?= BASE_URL ?>/assets/img/1.jpg"
-                        alt="<?= e($product['name']) ?>"
-                    >
-                <?php endif; ?>
+                <img
+                    class="product-thumb"
+                    src="<?= e(product_image_url($product['image'] ?? null)) ?>"
+                    alt="<?= e($product['name']) ?>"
+                >
 
                 <h3><?= e($product['name']) ?></h3>
                 <p class="product-brand"><?= e($product['brand_name']) ?></p>
+                <?php if ((int) $product['stock'] <= 0): ?>
+                    <p style="margin:0 0 8px;"><span class="badge badge-red">Stok Habis</span></p>
+                <?php elseif ((int) $product['stock'] <= 5): ?>
+                    <p style="margin:0 0 8px;"><span class="badge badge-yellow">Sisa <?= (int) $product['stock'] ?></span></p>
+                <?php endif; ?>
                 <p class="product-desc"><?= e(mb_strimwidth(strip_tags($product['description']), 0, 90, '...')) ?></p>
                 <strong class="product-price"><?= rupiah($product['price']) ?></strong>
 

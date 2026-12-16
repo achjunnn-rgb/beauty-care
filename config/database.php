@@ -14,10 +14,17 @@ $dsn = "mysql:host={$host};port={$port};dbname={$db};charset={$charset}";
 $options = [
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
     PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+    PDO::ATTR_EMULATE_PREPARES => false,
 ];
 
 try {
     $pdo = new PDO($dsn, $user, $pass, $options);
-} catch (PDOException $e) {
-    die('Koneksi database gagal: ' . $e->getMessage());
+    \App\Services\MigrationService::ensureNormalizedSchema($pdo);
+} catch (Throwable $e) {
+    error_log('[BeautyCare DB Error] ' . $e->getMessage());
+    http_response_code(503);
+    if (env('APP_ENV', 'production') === 'local') {
+        die('Koneksi database gagal: ' . htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8'));
+    }
+    die('Layanan sedang mengalami gangguan koneksi database. Silakan coba beberapa saat lagi.');
 }

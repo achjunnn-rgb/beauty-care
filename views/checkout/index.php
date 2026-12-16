@@ -1,130 +1,140 @@
 <?php
+use App\Models\Address;
 use App\Models\Cart;
 use App\Models\CartItem;
+use App\Models\Shipping;
 
 $title = 'Checkout';
 require_login();
 
+$userId = current_user_id();
 $cartModel = new Cart($pdo);
 $cartItemModel = new CartItem($pdo);
-$cart = $cartModel->findByUser(current_user_id());
+$addressModel = new Address($pdo);
+$shippingModel = new Shipping($pdo);
 
+$cart = $cartModel->findByUser($userId);
 if (!$cart) {
     flash('error', 'Keranjang kamu masih kosong.');
     redirect('/cart');
 }
 
 $items = $cartItemModel->byCart((int) $cart['id']);
-
 if (!$items) {
     flash('error', 'Keranjang kamu masih kosong.');
     redirect('/cart');
 }
 
-$addressStmt = $pdo->prepare('SELECT * FROM addresses WHERE user_id = ? ORDER BY is_default DESC, id DESC');
-$addressStmt->execute([current_user_id()]);
-$addresses = $addressStmt->fetchAll();
-
+$addresses = $addressModel->byUser($userId);
 if (!$addresses) {
-    flash('error', 'Isi alamat terlebih dahulu sebelum checkout.');
+    flash('error', 'Isi dan verifikasi alamat terlebih dahulu sebelum checkout.');
     redirect('/user/addresses');
 }
 
-// Load all active shipping rates for JS lookup
-$shippingRatesRaw = $pdo->query('SELECT * FROM shipping_rates WHERE is_active = 1 ORDER BY city ASC')->fetchAll(PDO::FETCH_ASSOC);
+$verifiedAddresses = array_values(array_filter(
+    $addresses,
+    fn ($a) => (int) ($a['is_verified'] ?? 0) === 1 && ($a['verification_status'] ?? '') === 'verified'
+));
+
+$shippingRatesRaw = $shippingModel->allActive();
 $shippingRatesJson = json_encode($shippingRatesRaw, JSON_UNESCAPED_UNICODE);
+
+$bankRows = $pdo->query("
+    SELECT setting_key, setting_value
+    FROM settings
+    WHERE setting_key IN ('bank_name','bank_account_name','bank_account_number')
+")->fetchAll();
+$bankInfo = [];
+foreach ($bankRows as $row) {
+    $bankInfo[$row['setting_key']] = $row['setting_value'];
+}
 
 $subtotal = cart_subtotal();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
 
-    $addressId    = (int) ($_POST['address_id'] ?? 0);
-    $paymentMethod = trim($_POST['payment_method'] ?? 'bank_transfer');
-    $notes        = trim($_POST['notes'] ?? '');
-    $shippingCost = (float) ($_POST['shipping_cost'] ?? 0);
-
-    if (!in_array($paymentMethod, ['bank_transfer', 'ewallet', 'qris', 'cod'], true)) {
-        flash('error', 'Metode pembayaran tidak valid.');
-        redirect('/checkout');
-    }
-
-    $addressStmt = $pdo->prepare('SELECT * FROM addresses WHERE id = ? AND user_id = ? LIMIT 1');
-    $addressStmt->execute([$addressId, current_user_id()]);
-    $address = $addressStmt->fetch();
-
-    if (!$address) {
-        die('Alamat tidak valid.');
-    }
-
-    // Try to find ongkir from shipping_rates by city
-    $cityLower = strtolower(trim($address['city']));
-    $rateStmt = $pdo->prepare('SELECT cost FROM shipping_rates WHERE LOWER(TRIM(city)) = ? AND is_active = 1 LIMIT 1');
-    $rateStmt->execute([$cityLower]);
-    $rateRow = $rateStmt->fetch();
-    if ($rateRow) {
-        $shippingCost = (float) $rateRow['cost'];
-    }
-    // If no match, use posted value (may be 0 — admin will adjust later)
-
-    foreach ($items as $cartItem) {
-        $stockStmt = $pdo->prepare('SELECT stock, is_active FROM products WHERE id = ? LIMIT 1');
-        $stockStmt->execute([$cartItem['product_id']]);
-        $dbProduct = $stockStmt->fetch();
-
-        if (
-            !$dbProduct ||
-            (int) $dbProduct['is_active'] !== 1 ||
-            (int) $dbProduct['stock'] < (int) $cartItem['qty']
-        ) {
-            flash('error', 'Checkout dibatalkan karena stok salah satu produk tidak mencukupi.');
-            redirect('/cart');
-        }
-    }
-
-    $orderCode = 'INV-' . date('YmdHis') . '-' . random_int(100, 999);
-    $total = $subtotal + $shippingCost;
-
-    $pdo->beginTransaction();
-
     try {
+        $addressId = Validator::positiveInt($_POST['address_id'] ?? 0, 'Alamat');
+        $paymentMethod = Validator::enum($_POST['payment_method'] ?? '', ['bank_transfer', 'ewallet', 'qris', 'cod'], 'Metode Pembayaran');
+        $notes = Validator::optionalString($_POST['notes'] ?? '', 'Catatan', 500);
+        $shippingRateId = !empty($_POST['shipping_rate_id']) ? Validator::positiveInt($_POST['shipping_rate_id'], 'Layanan Pengiriman') : 0;
+
+        $address = QueryValidator::verifiedAddressForUser($pdo, $addressId, $userId);
+        $cityId = (int) $address['city_id'];
+
+        $cityRates = $shippingModel->byCity($cityId);
+        $shippingCost = 0.0;
+        $shippingService = 'Menunggu konfirmasi admin';
+
+        if (!empty($cityRates)) {
+            $chosenRate = null;
+            if ($shippingRateId > 0) {
+                foreach ($cityRates as $r) {
+                    if ((int) $r['id'] === $shippingRateId) {
+                        $chosenRate = $r;
+                        break;
+                    }
+                }
+                if (!$chosenRate) {
+                    throw new ValidationException('Layanan pengiriman tidak sesuai dengan kota tujuan.');
+                }
+            } else {
+                $chosenRate = $cityRates[0];
+            }
+
+            $shippingCost = (float) $chosenRate['cost'];
+            $shippingService = $chosenRate['label'] . ' (' . $chosenRate['estimated_days'] . ')';
+        }
+
+        $recalculatedSubtotal = 0.0;
+        foreach ($items as $cartItem) {
+            $stockStmt = $pdo->prepare('SELECT id, name, price, stock, is_active, expired_date FROM products WHERE id = ? LIMIT 1');
+            $stockStmt->execute([(int) $cartItem['product_id']]);
+            $dbProduct = $stockStmt->fetch();
+
+            $isExpired = !empty($dbProduct['expired_date']) && $dbProduct['expired_date'] < date('Y-m-d');
+            if (
+                !$dbProduct ||
+                (int) $dbProduct['is_active'] !== 1 ||
+                $isExpired ||
+                (int) $dbProduct['stock'] < (int) $cartItem['qty']
+            ) {
+                throw new ValidationException('Checkout dibatalkan karena stok/status produk "' . ($cartItem['name'] ?? '') . '" tidak mencukupi atau sudah tidak tersedia.');
+            }
+            $recalculatedSubtotal += (float) $cartItem['price_at_added'] * (int) $cartItem['qty'];
+        }
+
+        $orderCode = 'INV-' . date('YmdHis') . '-' . random_int(100, 999);
+        $total = $recalculatedSubtotal + $shippingCost;
+
+        $pdo->beginTransaction();
+
         $orderStmt = $pdo->prepare('
             INSERT INTO orders(
-                order_code,
-                user_id,
-                address_id,
-                recipient_name_snapshot,
-                phone_snapshot,
-                address_line_snapshot,
-                city_snapshot,
-                province_snapshot,
-                postal_code_snapshot,
-                subtotal,
-                shipping_cost,
-                courier,
-                shipping_service,
-                total,
-                payment_method,
-                payment_status,
-                order_status,
-                notes
-            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                order_code, user_id, address_id,
+                recipient_name_snapshot, phone_snapshot, address_line_snapshot,
+                district_snapshot, city_snapshot, province_snapshot, postal_code_snapshot,
+                subtotal, shipping_cost, courier, shipping_service, total,
+                payment_method, payment_status, order_status, notes
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ');
 
         $orderStmt->execute([
             $orderCode,
-            current_user_id(),
+            $userId,
             $addressId,
             $address['recipient_name'],
             $address['phone'],
             $address['address_line'],
+            $address['district_name'],
             $address['city'],
             $address['province'],
             $address['postal_code'],
-            $subtotal,
+            $recalculatedSubtotal,
             $shippingCost,
-            null, // courier — admin will fill later
-            null, // shipping_service — admin will fill later
+            null,
+            $shippingService,
             $total,
             $paymentMethod,
             'pending',
@@ -135,16 +145,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $orderId = (int) $pdo->lastInsertId();
 
         $itemStmt = $pdo->prepare('
-            INSERT INTO order_items(
-                order_id,
-                product_id,
-                product_name,
-                product_price,
-                qty,
-                line_total
-            ) VALUES(?,?,?,?,?,?)
+            INSERT INTO order_items(order_id, product_id, product_name, product_price, qty, line_total)
+            VALUES(?,?,?,?,?,?)
         ');
-
         $stockStmt = $pdo->prepare('UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?');
         $movementStmt = $pdo->prepare("
             INSERT INTO stock_movements(product_id, movement_type, qty, note, created_by)
@@ -152,28 +155,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ");
 
         foreach ($items as $item) {
-            $lineTotal = (float) $item['price_at_added'] * (int) $item['qty'];
+            $qty = (int) $item['qty'];
+            $lineTotal = (float) $item['price_at_added'] * $qty;
 
             $itemStmt->execute([
                 $orderId,
-                $item['product_id'],
+                (int) $item['product_id'],
                 $item['name'],
-                $item['price_at_added'],
-                $item['qty'],
-                $lineTotal
+                (float) $item['price_at_added'],
+                $qty,
+                $lineTotal,
             ]);
 
-            $stockStmt->execute([$item['qty'], $item['product_id'], $item['qty']]);
-
+            $stockStmt->execute([$qty, (int) $item['product_id'], $qty]);
             if ($stockStmt->rowCount() === 0) {
-                throw new RuntimeException('Stok gagal diperbarui.');
+                throw new RuntimeException('Stok produk gagal diperbarui.');
             }
 
             $movementStmt->execute([
-                $item['product_id'],
-                $item['qty'],
+                (int) $item['product_id'],
+                $qty,
                 'Pengurangan stok otomatis untuk order ' . $orderCode,
-                current_user_id(),
+                $userId,
             ]);
         }
 
@@ -183,57 +186,87 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         flash('success', 'Checkout berhasil. Silakan lanjutkan pembayaran sesuai metode yang dipilih.');
         redirect('/user/order-detail?id=' . $orderId);
     } catch (Throwable $e) {
-        $pdo->rollBack();
-        die('Checkout gagal: ' . $e->getMessage());
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        flash('error', $e instanceof ValidationException ? $e->getMessage() : 'Checkout gagal diproses.');
+        redirect('/checkout');
     }
 }
 
 require BASE_PATH . '/views/layouts/header.php';
 ?>
 
-<h1>Checkout</h1>
+<div class="catalog-head">
+    <h1>Checkout</h1>
+    <a class="btn btn-outline btn-sm" href="<?= BASE_URL ?>/cart">← Kembali ke Keranjang</a>
+</div>
+
+<?php if (empty($verifiedAddresses)): ?>
+    <div class="alert error">
+        Anda belum memiliki alamat yang terverifikasi. Silakan verifikasi alamat Anda terlebih dahulu di halaman <a href="<?= BASE_URL ?>/user/addresses" style="text-decoration:underline;font-weight:700;">Kelola Alamat</a>.
+    </div>
+<?php endif; ?>
 
 <form method="post" class="card form-grid" id="checkoutForm">
     <?= csrf_input() ?>
 
-    <label>Pilih Alamat
+    <div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+            <label for="address_id" style="font-weight:600;">Pilih Alamat Pengiriman (Terverifikasi)</label>
+            <a href="<?= BASE_URL ?>/user/addresses" style="color:var(--primary-dark);font-size:.9rem;font-weight:600;">+ Tambah / Kelola Alamat</a>
+        </div>
         <select name="address_id" id="address_id" required>
             <?php foreach ($addresses as $address): ?>
+                <?php $isVer = ((int) ($address['is_verified'] ?? 0) === 1 && ($address['verification_status'] ?? '') === 'verified'); ?>
                 <option
-                    value="<?= $address['id'] ?>"
-                    data-city="<?= e(strtolower(trim($address['city']))) ?>"
+                    value="<?= (int) $address['id'] ?>"
+                    data-city-id="<?= (int) $address['city_id'] ?>"
+                    data-verified="<?= $isVer ? '1' : '0' ?>"
+                    <?= !$isVer ? 'disabled' : '' ?>
                 >
-                    <?= e($address['recipient_name']) ?> — <?= e($address['city']) ?>, <?= e($address['province']) ?>
+                    [<?= e($address['label']) ?>] <?= e($address['recipient_name']) ?> — Kec. <?= e($address['district_name']) ?>, <?= e($address['city']) ?> (<?= e($address['postal_code']) ?>)
+                    <?= $isVer ? '✓ Terverifikasi' : '✕ Belum Terverifikasi' ?>
                 </option>
             <?php endforeach; ?>
         </select>
-    </label>
+    </div>
 
-    <label>Ongkos Kirim
-        <input type="text" id="shipping_cost_display" readonly placeholder="Otomatis dari data kota">
-    </label>
-    <input type="hidden" name="shipping_cost" id="shipping_cost_value" value="0">
+    <div class="form-row-2">
+        <label>Layanan Pengiriman
+            <select name="shipping_rate_id" id="shipping_rate_id">
+                <option value="">Otomatis</option>
+            </select>
+        </label>
 
-    <small id="ongkir_note" style="color:#64748b;margin-top:-10px;display:block;">
-        Ongkir dihitung otomatis. Jika kota belum tercakup, admin akan menyesuaikan setelah pesanan dibuat.
+        <label>Ongkos Kirim
+            <input type="text" id="shipping_cost_display" readonly placeholder="Otomatis dari kota terverifikasi">
+        </label>
+    </div>
+
+    <small id="ongkir_note" style="color:#64748b;margin-top:-6px;display:block;">
+        Ongkir dihitung otomatis berdasarkan kota terverifikasi.
     </small>
 
     <label>Metode Pembayaran
-        <select name="payment_method" required>
+        <select name="payment_method" id="payment_method_select" required>
             <option value="bank_transfer">Transfer Bank</option>
-            <option value="ewallet">E-Wallet</option>
+            <option value="ewallet">E-Wallet (DANA / OVO / GoPay / ShopeePay)</option>
             <option value="qris">QRIS</option>
-            <option value="cod">COD</option>
+            <option value="cod">COD (Bayar di Tempat)</option>
         </select>
     </label>
 
-    <label>Catatan
-        <textarea name="notes"></textarea>
+    <div id="payment_preview_box" class="payment-hint-box"></div>
+
+    <label>Catatan Pesanan (Opsional)
+        <textarea name="notes" maxlength="500" placeholder="Catatan tambahan untuk penjual atau kurir..."></textarea>
     </label>
 
     <div class="card" style="background:#fafafa;">
         <h3>Ringkasan Belanja</h3>
 
+        <div class="table-responsive">
         <table class="table">
             <thead>
                 <tr>
@@ -254,6 +287,7 @@ require BASE_PATH . '/views/layouts/header.php';
                 <?php endforeach; ?>
             </tbody>
         </table>
+        </div>
 
         <div class="checkout-total">
             <p>Subtotal: <strong><?= rupiah($subtotal) ?></strong></p>
@@ -262,62 +296,101 @@ require BASE_PATH . '/views/layouts/header.php';
             <h3>Total Bayar: <strong id="grandTotalText"><?= rupiah($subtotal) ?></strong></h3>
         </div>
 
-        <input type="hidden" id="subtotal" value="<?= $subtotal ?>">
+        <input type="hidden" id="subtotal" value="<?= (float) $subtotal ?>">
     </div>
 
-    <button class="btn">Buat Pesanan</button>
+    <button class="btn" type="submit" <?= empty($verifiedAddresses) ? 'disabled' : '' ?>>Buat Pesanan</button>
 </form>
 
 <script>
 const addressSelect = document.getElementById('address_id');
+const rateSelect = document.getElementById('shipping_rate_id');
 const shippingDisplay = document.getElementById('shipping_cost_display');
-const shippingValue  = document.getElementById('shipping_cost_value');
-const ongkirText     = document.getElementById('ongkirText');
+const ongkirText = document.getElementById('ongkirText');
 const grandTotalText = document.getElementById('grandTotalText');
-const subtotal       = parseInt(document.getElementById('subtotal').value || 0);
-const ongkirNote     = document.getElementById('ongkir_note');
+const subtotal = parseFloat(document.getElementById('subtotal').value || 0);
+const ongkirNote = document.getElementById('ongkir_note');
+const paySelect = document.getElementById('payment_method_select');
+const payHintBox = document.getElementById('payment_preview_box');
 
-// Shipping rates from PHP (array of {id, label, city, cost})
 const shippingRates = <?= $shippingRatesJson ?>;
+const bankInfo = <?= json_encode([
+    'bank_name' => $bankInfo['bank_name'] ?? 'BCA',
+    'bank_account_number' => $bankInfo['bank_account_number'] ?? '1234567890',
+    'bank_account_name' => $bankInfo['bank_account_name'] ?? 'PT Glowe Skincare',
+], JSON_UNESCAPED_UNICODE) ?>;
 
 function formatRupiah(number) {
     return 'Rp' + Number(number).toLocaleString('id-ID');
 }
 
-function updateOngkir() {
-    const selectedOption = addressSelect.options[addressSelect.selectedIndex];
-    const city = (selectedOption ? selectedOption.dataset.city || '' : '').trim().toLowerCase();
-
-    // Normalize: remove 'kota ', 'kabupaten ', 'kab. ' prefix for matching
-    const cityNorm = city.replace(/^(kota |kabupaten |kab\. )/i, '').trim();
-
-    const rate = shippingRates.find(r => {
-        const rc = r.city.trim().toLowerCase().replace(/^(kota |kabupaten |kab\. )/i, '');
-        return rc === cityNorm || rc === city;
-    });
-
-    if (rate) {
-        const cost = parseFloat(rate.cost);
-        shippingDisplay.value = formatRupiah(cost);
-        shippingValue.value   = cost;
-        ongkirText.textContent = formatRupiah(cost);
-        grandTotalText.textContent = formatRupiah(subtotal + cost);
-        ongkirNote.textContent = 'Ongkir dihitung berdasarkan kota tujuan.';
-        ongkirNote.style.color = '#16a34a';
+function updatePaymentPreview() {
+    const m = paySelect.value;
+    if (m === 'bank_transfer') {
+        payHintBox.innerHTML = '<strong>Petunjuk Transfer Bank:</strong> Transfer ke <strong>' + bankInfo.bank_name + ' ' + bankInfo.bank_account_number + '</strong> a.n <strong>' + bankInfo.bank_account_name + '</strong>, lalu upload bukti transfer pada halaman Detail Pesanan.';
+    } else if (m === 'ewallet') {
+        payHintBox.innerHTML = '<strong>Petunjuk E-Wallet:</strong> Transfer ke DANA / OVO / GoPay / ShopeePay <strong>081234567890</strong> a.n <strong>Glowé Skincare</strong>, lalu upload bukti pembayaran.';
+    } else if (m === 'qris') {
+        payHintBox.innerHTML = '<strong>Petunjuk QRIS:</strong> Kode QRIS akan muncul di halaman Detail Pesanan setelah pesanan dibuat.';
     } else {
-        shippingDisplay.value = 'Belum tersedia';
-        shippingValue.value   = 0;
-        ongkirText.textContent = 'Ditentukan admin';
-        grandTotalText.textContent = formatRupiah(subtotal);
-        ongkirNote.textContent = 'Ongkir untuk kota ini akan ditentukan oleh admin setelah pesanan dibuat.';
-        ongkirNote.style.color = '#f59e0b';
+        payHintBox.innerHTML = '<strong>Petunjuk COD:</strong> Siapkan uang tunai sesuai total tagihan saat kurir mengantarkan paket Anda.';
     }
 }
 
-// Run on page load
-updateOngkir();
+function updateServiceOptions() {
+    const selectedOption = addressSelect.options[addressSelect.selectedIndex];
+    const cityId = parseInt(selectedOption ? selectedOption.dataset.cityId || 0 : 0, 10);
+    const cityRates = shippingRates.filter(r => parseInt(r.city_id, 10) === cityId);
 
-addressSelect.addEventListener('change', updateOngkir);
+    rateSelect.innerHTML = '';
+
+    if (cityRates.length > 0) {
+        cityRates.forEach(r => {
+            const opt = document.createElement('option');
+            opt.value = r.id;
+            opt.dataset.cost = r.cost;
+            opt.textContent = r.label + ' (' + r.estimated_days + ') — ' + formatRupiah(r.cost);
+            rateSelect.appendChild(opt);
+        });
+        rateSelect.disabled = false;
+    } else {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.dataset.cost = 0;
+        opt.textContent = 'Ditentukan Admin';
+        rateSelect.appendChild(opt);
+        rateSelect.disabled = true;
+    }
+
+    updateTotalDisplay(cityRates.length > 0);
+}
+
+function updateTotalDisplay(hasRate) {
+    const selectedRateOpt = rateSelect.options[rateSelect.selectedIndex];
+    const cost = hasRate && selectedRateOpt ? parseFloat(selectedRateOpt.dataset.cost || 0) : 0;
+
+    if (hasRate) {
+        shippingDisplay.value = formatRupiah(cost);
+        ongkirText.textContent = formatRupiah(cost);
+        grandTotalText.textContent = formatRupiah(subtotal + cost);
+        ongkirNote.textContent = 'Ongkir dihitung otomatis dari master kota tujuan.';
+        ongkirNote.style.color = '#16a34a';
+    } else {
+        shippingDisplay.value = 'Menunggu konfirmasi admin';
+        ongkirText.textContent = 'Ditentukan admin';
+        grandTotalText.textContent = formatRupiah(subtotal);
+        ongkirNote.textContent = 'Ongkir untuk kota ini belum tersedia otomatis dan akan ditentukan oleh admin setelah pesanan dibuat.';
+        ongkirNote.style.color = '#d97706';
+    }
+}
+
+updatePaymentPreview();
+updateServiceOptions();
+paySelect.addEventListener('change', updatePaymentPreview);
+addressSelect.addEventListener('change', updateServiceOptions);
+rateSelect.addEventListener('change', function() {
+    updateTotalDisplay(!rateSelect.disabled);
+});
 </script>
 
 <?php require BASE_PATH . '/views/layouts/footer.php'; ?>

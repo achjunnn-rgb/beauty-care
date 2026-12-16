@@ -11,5 +11,11 @@ function rupiah($amount): string
 
 function old(string $key, $default = '')
 {
-    return $_POST[$key] ?? $default;
+    if (array_key_exists($key, $_POST)) {
+        return $_POST[$key];
+    }
+    if (isset($_SESSION['flash_old']) && array_key_exists($key, $_SESSION['flash_old'])) {
+        return $_SESSION['flash_old'][$key];
+    }
+    return $default;
 }

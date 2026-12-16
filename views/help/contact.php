@@ -140,7 +140,7 @@ $whatsappUrl = "https://wa.me/{$whatsappNumber}?text={$whatsappText}";
                 <div class="faq-answer-content">
                     <p>
                         Pengembalian barang dapat diajukan jika produk yang diterima dalam kondisi rusak, cacat produksi, atau salah kirim.
-                        Syarat wajib pengajuan retur adalah menyertakan **video unboxing paket lengkap dari awal membuka tanpa jeda/editing** dan menghubungi admin maksimal 2x24 jam sejak barang diterima.
+                        Syarat wajib pengajuan retur adalah menyertakan <strong>video unboxing paket lengkap dari awal membuka tanpa jeda/editing</strong> dan menghubungi admin maksimal 2x24 jam sejak barang diterima.
                     </p>
                 </div>
             </div>

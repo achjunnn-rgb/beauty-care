@@ -18,7 +18,7 @@ $posts = [
         'title' => 'Kenapa Niacinamide Bagus untuk Wajah?',
         'excerpt' => 'Niacinamide membantu menjaga skin barrier, mengontrol minyak, dan membuat warna kulit tampak lebih merata.',
         'content' => '<strong>Manfaat Niacinamide:</strong><br>1. Memperkuat skin barrier.<br>2. Mengurangi produksi sebum berlebih.<br>3. Memudarkan bekas jerawat (hiperpigmentasi).',
-        'image' => BASE_URL . '/assets/img/1.jpg',
+        'image' => BASE_URL . '/assets/img/p2.jpg',
         'date' => '10 April 2026',
         'author' => 'Beauty Care Team',
     ],
@@ -27,7 +27,7 @@ $posts = [
         'title' => 'Cara Memilih Serum Sesuai Jenis Kulit',
         'excerpt' => 'Kenali kebutuhan kulitmu dulu sebelum memilih serum agar hasil perawatan lebih maksimal.',
         'content' => '<strong>Panduan Memilih:</strong><br>1. Kulit Kering: Cari kandungan Hyaluronic Acid.<br>2. Kulit Berminyak: Pilih Niacinamide atau Salicylic Acid.<br>3. Kulit Kusam: Gunakan Vitamin C.',
-        'image' => BASE_URL . '/assets/img/1.jpg',
+        'image' => BASE_URL . '/assets/img/produk1.jpg',
         'date' => '8 April 2026',
         'author' => 'Beauty Care Team',
     ],
@@ -104,10 +104,16 @@ $posts = [
 
     /* Responsif untuk layar kecil */
     @media (max-width: 768px) {
+        .modal-content-box {
+            width: calc(100% - 24px);
+            margin: 20px auto;
+            padding: 18px;
+        }
         .modal-body {
             flex-direction: column;
         }
         .modal-image-container img {
+            width: 100%;
             max-width: 100%;
         }
     }
@@ -200,6 +206,12 @@ $posts = [
         // Fungsi untuk menutup modal saat klik di luar area box putih
         window.addEventListener('click', function(e) {
             if (e.target === modal) {
+                modal.style.display = 'none';
+            }
+        });
+
+        window.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape' && modal.style.display === 'block') {
                 modal.style.display = 'none';
             }
         });

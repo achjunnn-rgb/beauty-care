@@ -1,0 +1,197 @@
+/* Shared Consistent Navbar across Storefront, User & Admin */
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid #f3e8ef;
+  width: 100%;
+}
+
+.site-header .nav-container {
+  width: min(1280px, calc(100% - 40px));
+  margin: 0 auto;
+}
+
+.topbar.clean-navbar {
+  min-height: 80px;
+  display: grid;
+  grid-template-columns: 200px 1fr auto;
+  grid-template-areas: "brand nav icons";
+  align-items: center;
+  gap: 20px;
+}
+
+.site-header .brand {
+  grid-area: brand;
+  justify-self: start;
+  font-size: 1.95rem;
+  font-weight: 800;
+  color: #ec148c;
+  letter-spacing: -0.03em;
+  font-family: 'Playfair Display', serif;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.site-header .nav-center {
+  grid-area: nav;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 32px;
+  flex-wrap: wrap;
+}
+
+.site-header .nav-center a {
+  font-size: 0.98rem;
+  font-weight: 500;
+  color: #475569;
+  text-decoration: none;
+  padding: 6px 2px;
+  border-bottom: 2px solid transparent;
+  transition: 0.2s ease;
+  white-space: nowrap;
+}
+
+.site-header .nav-center a:hover,
+.site-header .nav-center a.active {
+  color: #d90f7f;
+  border-bottom-color: #ec148c;
+  font-weight: 600;
+}
+
+.site-header .nav-icons {
+  grid-area: icons;
+  justify-self: end;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+}
+
+.site-header .nav-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #475569;
+  background: transparent;
+  border: 1px solid transparent;
+  text-decoration: none;
+  transition: 0.2s ease;
+  white-space: nowrap;
+}
+
+.site-header .nav-icon-btn:hover,
+.site-header .nav-icon-btn.active {
+  color: #d90f7f;
+  background: #fdeaf4;
+  border-color: #f6cfe3;
+}
+
+.site-header .nav-btn-register {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 999px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #ffffff;
+  background: linear-gradient(135deg, #ec148c, #d90f7f);
+  text-decoration: none;
+  box-shadow: 0 6px 16px rgba(236, 20, 140, 0.18);
+  transition: 0.2s ease;
+  white-space: nowrap;
+}
+
+.site-header .nav-btn-register:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.05);
+}
+
+.site-header .nav-logout-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 999px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #dc2626;
+  background: #fff1f2;
+  border: 1px solid #fecdd3;
+  text-decoration: none;
+  transition: 0.2s ease;
+  white-space: nowrap;
+}
+
+.site-header .nav-logout-btn:hover {
+  background: #dc2626;
+  color: #ffffff;
+  border-color: #dc2626;
+}
+
+@media (max-width: 1100px) {
+  .topbar.clean-navbar {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      "brand"
+      "nav"
+      "icons";
+    justify-items: center;
+    gap: 12px;
+    padding: 14px 0;
+  }
+
+  .site-header .brand,
+  .site-header .nav-icons {
+    justify-self: center;
+  }
+
+  .site-header .nav-center,
+  .site-header .nav-icons {
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 768px) {
+  .site-header .nav-container {
+    width: min(1280px, calc(100% - 24px));
+  }
+
+  .site-header .nav-center {
+    gap: 14px;
+  }
+}
+
+@media (max-width: 560px) {
+  .site-header .brand {
+    font-size: 1.65rem;
+  }
+
+  .site-header .nav-center a {
+    font-size: 0.9rem;
+  }
+
+  .site-header .nav-icons {
+    gap: 8px;
+  }
+
+  .site-header .nav-icon-btn,
+  .site-header .nav-btn-register,
+  .site-header .nav-logout-btn {
+    height: 36px;
+    padding: 0 11px;
+    font-size: 0.82rem;
+  }
+}

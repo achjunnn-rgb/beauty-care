@@ -26,6 +26,10 @@ class UploadService
             throw new \RuntimeException('Format file tidak didukung.');
         }
 
+        if (empty($file['tmp_name']) || !is_uploaded_file($file['tmp_name']) || @getimagesize($file['tmp_name']) === false) {
+            throw new \RuntimeException('File yang diupload bukan gambar yang valid.');
+        }
+
         if (
             !empty($_ENV['CLOUDINARY_CLOUD_NAME']) &&
             !empty($_ENV['CLOUDINARY_API_KEY']) &&
@@ -105,7 +109,10 @@ class UploadService
                 'size' => $files['size'][$index],
             ];
 
-            $uploaded[] = self::uploadImage($file, $destinationDir);
+            $result = self::uploadImage($file, $destinationDir);
+            if ($result !== null) {
+                $uploaded[] = $result;
+            }
         }
 
         return $uploaded;

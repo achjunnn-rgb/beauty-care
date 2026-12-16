@@ -29,11 +29,12 @@
         </div>
 
         <div class="footer-bottom">
-            <p>© <?= date('Y') ?> Glowé. All rights reserved.</p>
+            <p>© <?= date('Y') ?> Beauty Care. All rights reserved.</p>
         </div>
     </div>
 </footer>
 
+<?php consume_old(); ?>
 <script src="<?= BASE_URL ?>/assets/js/app.js"></script>
 </body>
 </html>

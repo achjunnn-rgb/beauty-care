@@ -6,14 +6,33 @@ document.querySelectorAll('[data-confirm]').forEach(function (el) {
   });
 });
 
-// FAQ Accordion & Search Logic
+// Reusable Password Visibility Toggle
 document.addEventListener('DOMContentLoaded', function () {
+  document.querySelectorAll('.password-toggle').forEach(function (button) {
+    button.addEventListener('click', function () {
+      const targetId = this.getAttribute('data-target');
+      const input = document.getElementById(targetId);
+      const icon = this.querySelector('i');
+      if (!input || !icon) return;
+
+      if (input.type === 'password') {
+        input.type = 'text';
+        icon.classList.remove('fa-eye');
+        icon.classList.add('fa-eye-slash');
+      } else {
+        input.type = 'password';
+        icon.classList.remove('fa-eye-slash');
+        icon.classList.add('fa-eye');
+      }
+    });
+  });
+
+  // FAQ Accordion & Search Logic
   const faqItems = document.querySelectorAll('.faq-item');
   const searchInput = document.getElementById('faqSearchInput');
   const searchClear = document.getElementById('faqSearchClear');
   const noResults = document.getElementById('faqNoResults');
 
-  // 1. Accordion Toggle Logic
   faqItems.forEach(function (item) {
     const question = item.querySelector('.faq-question');
     const answer = item.querySelector('.faq-answer');
@@ -21,7 +40,6 @@ document.addEventListener('DOMContentLoaded', function () {
     question.addEventListener('click', function () {
       const isActive = item.classList.contains('active');
 
-      // Close all other open items first for a clean accordion effect
       faqItems.forEach(function (otherItem) {
         if (otherItem !== item && otherItem.classList.contains('active')) {
           otherItem.classList.remove('active');
@@ -29,7 +47,6 @@ document.addEventListener('DOMContentLoaded', function () {
         }
       });
 
-      // Toggle current item
       if (isActive) {
         item.classList.remove('active');
         answer.style.maxHeight = null;
@@ -40,18 +57,12 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   });
 
-  // 2. Client-side Real-time Search Logic
   if (searchInput) {
     searchInput.addEventListener('input', function () {
       const query = this.value.toLowerCase().trim();
       let hasVisibleItems = false;
 
-      // Show/Hide Clear Button
-      if (query.length > 0) {
-        searchClear.style.display = 'block';
-      } else {
-        searchClear.style.display = 'none';
-      }
+      searchClear.style.display = query.length > 0 ? 'block' : 'none';
 
       faqItems.forEach(function (item) {
         const questionText = item.querySelector('.faq-question').textContent.toLowerCase();
@@ -60,8 +71,7 @@ document.addEventListener('DOMContentLoaded', function () {
         if (questionText.includes(query) || answerText.includes(query)) {
           item.style.display = '';
           hasVisibleItems = true;
-          
-          // Keep active ones expanded or let them adjust
+
           if (item.classList.contains('active')) {
             const answer = item.querySelector('.faq-answer');
             answer.style.maxHeight = answer.scrollHeight + 'px';
@@ -71,15 +81,9 @@ document.addEventListener('DOMContentLoaded', function () {
         }
       });
 
-      // Show no results box if all items are hidden
-      if (hasVisibleItems) {
-        noResults.style.display = 'none';
-      } else {
-        noResults.style.display = 'block';
-      }
+      noResults.style.display = hasVisibleItems ? 'none' : 'block';
     });
 
-    // Clear Search Input when clicking 'X'
     searchClear.addEventListener('click', function () {
       searchInput.value = '';
       searchClear.style.display = 'none';
